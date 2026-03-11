@@ -1,0 +1,90 @@
+version: '3.8'
+
+services:
+  postgres:
+    build: ./postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - backend
+    user: postgres
+    # Add PostgreSQL healthcheck
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  redis:
+    build: ./redis
+    volumes:
+      - redisdata:/data
+    networks:
+      - backend
+    user: redis
+    # Add Redis healthcheck
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  go-http:
+    build: ./go-http
+    environment:
+      POSTGRES_DSN: ${GO_HTTP_POSTGRES_DSN}
+      REDIS_ADDR: ${GO_HTTP_REDIS_ADDR}
+      HTTP_PORT: ${GO_HTTP_HTTP_PORT}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:${GO_HTTP_HTTP_PORT}/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    deploy:
+      replicas: 3
+
+  python-http:
+    build: ./python-http
+    environment:
+      GO_SERVICE: ${PYTHON_HTTP_GO_SERVICE}
+    depends_on:
+      go-http:
+        condition: service_healthy
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  nginx:
+    build: ./nginx
+    ports:
+      - "8080:80"
+    depends_on:
+      python-http:
+        condition: service_healthy
+    networks:
+      - backend
+    user: nginx
+
+volumes:
+  pgdata:
+  redisdata:
+
+networks:
+  backend:
